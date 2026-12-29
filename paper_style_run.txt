@@ -1,0 +1,7 @@
+adam step=    0 loss=1.587e+00 d0=1.567e+00 lambda=0.99800200
+adam step=    4 loss=5.109e-01 d0=2.982e-01 lambda=0.99616458
+adam step=    8 loss=5.021e-01 d0=2.010e-02 lambda=1.00097550
+adam step=   12 loss=4.152e-01 d0=5.195e-03 lambda=1.00592063
+adam step=   16 loss=3.724e-01 d0=1.003e-01 lambda=1.01082588
+adam step=   19 loss=4.058e-01 d0=1.636e-01 lambda=1.01442826
+device=cpu lambda=1.01587877373 max_dense_residual=2.615465e-01

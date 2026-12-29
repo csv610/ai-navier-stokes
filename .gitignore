@@ -1,0 +1,27 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# LaTeX build artifacts (the compiled ai_fluid.pdf is tracked)
+*.aux
+*.log
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+
+# Third-party reference papers (see arXiv links in README.md)
+paper_sources/
+
+# Operating system / editor
+.DS_Store
+*.swp
+.idea/
+.vscode/

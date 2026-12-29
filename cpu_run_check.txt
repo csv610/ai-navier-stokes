@@ -1,0 +1,8 @@
+step=    0 loss=4.321e-01 lambda=0.99800200
+step=   25 loss=1.722e-02 lambda=0.96350374
+step=   49 loss=6.434e-04 lambda=0.94878211
+device:              cpu
+lambda:              0.948782112267
+max |U|:             3.879797e-01
+max dense residual:   1.065742e-01
+boundary values:      [-0.0, -0.0]

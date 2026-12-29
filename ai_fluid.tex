@@ -1,0 +1,501 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{bm}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage{hyperref}
+\usepackage{cleveref}
+
+\definecolor{codebg}{RGB}{248,248,248}
+\definecolor{codecomment}{RGB}{75,110,75}
+\definecolor{codekeyword}{RGB}{0,60,130}
+\definecolor{codestring}{RGB}{145,55,20}
+\lstset{
+  language=Python,
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\color{codekeyword}\bfseries,
+  commentstyle=\color{codecomment}\itshape,
+  stringstyle=\color{codestring},
+  backgroundcolor=\color{codebg},
+  frame=single,
+  rulecolor=\color{black!20},
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  numbers=left,
+  numberstyle=\tiny\color{black!45},
+  xleftmargin=2em,
+  framexleftmargin=1.5em
+}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!50!black,
+  citecolor=blue!50!black,
+  urlcolor=blue!65!black,
+  pdftitle={Reproducing AI-Assisted Searches for Fluid Singularities},
+  pdfauthor={Computational Mathematics Notes}
+}
+
+\newtheorem{definition}{Definition}[section]
+\newtheorem{remark}{Remark}[section]
+\newtheorem{warning}{Warning}[section]
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\dd}{\,\mathrm{d}}
+\newcommand{\norm}[1]{\left\lVert #1\right\rVert}
+\newcommand{\pde}{\operatorname{PDE}}
+\newcommand{\code}[1]{\texttt{#1}}
+
+\title{Reproducing AI-Assisted Searches for\ Fluid-Equation Singularities}
+\author{A computational reproducibility report}
+\date{August 2026}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+A recent report described mathematicians and Google DeepMind researchers using specially designed neural networks to find previously unseen candidate singularities in simplified fluid equations. This report explains what was actually achieved, derives the computational method, gives a reproducible Python/PyTorch implementation for a one-dimensional self-similar prototype, and supplies a roadmap toward the incompressible porous-media and bounded three-dimensional Euler experiments. The code is deliberately honest about scope: it demonstrates the numerical discovery pipeline, but it does not prove a singularity and it does not solve the three-dimensional Navier--Stokes Millennium Prize problem.
+\end{abstract}
+
+\tableofcontents
+
+\section{Executive summary}
+The phrase ``AI solved Navier--Stokes'' is inaccurate. The work discussed in the motivating news article concerns the numerical discovery of candidate blowups in simpler equations. The central papers are \emph{Discovery of Unstable Singularities}~\cite{wang2025} and \emph{Resolving Sharp Gradients of Unstable Singularities to Machine Precision via Neural Networks}~\cite{wang2025precision}. The first paper studies the one-dimensional CCF equations, two-dimensional incompressible porous media (IPM), and two-dimensional Boussinesq equations. With a boundary and axial-symmetry interpretation, the Boussinesq system is mathematically analogous to a class of three-dimensional Euler flows; this is not a direct computation of the full three-dimensional Navier--Stokes equations. The second paper develops gradient-normalized residual weighting and reports much higher precision for sharp-gradient candidates.
+
+A candidate is not a theorem. It is a numerically accurate approximate solution of a transformed equation. A rigorous computer-assisted proof must still establish that an exact solution exists near the approximation and that its asymptotics have the required blowup interpretation. The full Navier--Stokes problem remains open.
+
+\begin{warning}[What this report does and does not reproduce]
+The public arXiv source archive for the first paper contains the manuscript and figures but not a complete executable training repository. The implementation below is therefore a transparent educational reproduction of the method on a scalar self-similar prototype, followed by equation-specific code patterns for incompressible flow. It is not a claim of exact numerical reproduction of the DeepMind figures.
+\end{warning}
+
+\section{The mathematical problem}
+\subsection{Navier--Stokes equations}
+For an incompressible Newtonian fluid with velocity $u(x,t)\in\R^3$, pressure $p(x,t)$, and viscosity $\nu>0$, the equations are
+\begin{align}
+  \partial_t u + (u\cdot\nabla)u + \nabla p &= \nu\Delta u, \\
+  \nabla\cdot u &= 0.
+\end{align}
+The Millennium Prize question asks whether smooth, suitably decaying or periodic initial data always generate a smooth solution for all future time, or whether a singularity can form in finite time. A proof in either direction would be a major theorem.
+
+\subsection{Euler and other simplified models}
+The incompressible Euler equations are obtained by setting $\nu=0$:
+\begin{equation}
+  \partial_t u+(u\cdot\nabla)u+\nabla p=0,\qquad \nabla\cdot u=0.
+\end{equation}
+They are useful test problems because the absence of viscous dissipation makes singular behavior more plausible. The reported work also studies IPM, two-dimensional Boussinesq-type systems, and the one-dimensional Córdoba--Córdoba--Fontelos (CCF) model. These models isolate individual difficulties of the full problem; they are not interchangeable with Navier--Stokes. In particular, the paper itself describes the Boussinesq system as analogous to axisymmetric three-dimensional Euler flow in the presence of a boundary, not as a solution of Navier--Stokes.
+
+\begin{definition}[Finite-time blowup]
+A solution blows up at time $T<\infty$ if a norm or derivative that is finite initially becomes unbounded as $t\uparrow T$. For example, one may have $\norm{\nabla u(\cdot,t)}_{\infty}\to\infty$.
+\end{definition}
+
+\begin{definition}[Stable and unstable singularities]
+A stable singularity persists under a range of perturbations of the initial data. An unstable singularity requires initial data tuned with extreme precision; arbitrarily small perturbations can move the trajectory away from the blowup solution.
+\end{definition}
+
+\section{Why ordinary simulation misses unstable blowups}
+A time-marching solver computes approximate states $u^0,u^1,\ldots$ at discrete times. Numerical roundoff, spatial truncation, temporal truncation, and imperfect initial data all perturb the trajectory. A stable blowup can survive these perturbations. An unstable blowup generally cannot: the numerical trajectory leaves the exact blowup manifold before the singularity develops.
+
+The key change in the reported method is to search for a self-similar profile directly rather than to simulate the fluid all the way to the singular time. If
+\begin{equation}
+  u(x,t)=(T-t)^\alpha U\!\left(\frac{x}{(T-t)^\beta}\right),
+  \qquad \xi=\frac{x}{(T-t)^\beta},
+\end{equation}
+then substitution into a PDE converts the time-dependent blowup question into a stationary nonlinear equation for $U(\xi)$ and the scaling parameter(s). The infinite quantity is represented by a finite profile in similarity coordinates.
+
+\section{From a PDE to a trainable residual}
+Let the self-similar reduction be written abstractly as
+\begin{equation}
+  \mathcal{F}(U,\lambda)(\xi)=0,
+  \qquad \xi\in\Omega,
+\end{equation}
+where $\lambda$ includes an unknown similarity exponent or rate. A neural network $U_\theta$ approximates the profile. Automatic differentiation evaluates all derivatives needed by $\mathcal{F}$.
+
+Choose collocation points $\{\xi_i\}_{i=1}^N$ and minimize
+\begin{equation}
+  \mathcal{L}(\theta,\lambda)=
+  \frac{1}{N}\sum_{i=1}^{N}w_i\norm{\mathcal{F}(U_\theta,\lambda)(\xi_i)}^2
+  +\mathcal{L}_{\mathrm{boundary}}
+  +\mathcal{L}_{\mathrm{symmetry}}
+  +\mathcal{L}_{\mathrm{normalization}}.
+\end{equation}
+The weights $w_i$ are important for sharp gradients. If a small region carries the decisive signal but has a large residual elsewhere, unweighted least squares can optimize the wrong part of the equation. The second paper introduces gradient-normalized residual reweighting for this reason~\cite{wang2025precision}.
+
+\subsection{A concrete scalar prototype}
+To make the code self-contained, we use the stationary similarity equation
+\begin{equation}
+  F(U,\lambda)(\xi)=U''(\xi)+\lambda\,\xi U'(\xi)+U(\xi)^2-1=0,
+  \qquad -1\leq\xi\leq 1,
+  \label{eq:prototype}
+\end{equation}
+with
+\begin{equation}
+  U(-1)=U(1)=0.
+  \label{eq:prototypebc}
+\end{equation}
+This is a deliberately small nonlinear boundary-value problem, not the CCF or Navier--Stokes equation. It has the same computational ingredients: a nonlinear differential residual, a trainable profile, boundary constraints, and an unknown coefficient. It is suitable for testing the numerical pipeline on a laptop.
+
+\section{Complete Python prototype}
+The following listing is a complete PyTorch program. Save the contents between the listing markers as \code{pinn\_prototype.py}, install PyTorch, and run it on a CPU. The program trains a neural profile, reports the residual, and independently evaluates the boundary error on a dense grid.
+
+The same prototype is provided as the standalone, citation-bearing file
+\code{ai\_fluid\_pinn.py} in this directory. Keeping the executable code in a
+separate file makes it possible to test it without copying code from the PDF.
+The file's module docstring records the Quanta article and both arXiv papers as
+the sources for the method; the scalar equation remains explicitly identified
+as a pedagogical surrogate rather than a published Navier--Stokes result.
+The public validation API \code{evaluate} returns an immutable diagnostics
+record containing the learned similarity rate, dense-grid residual, profile
+amplitude, and endpoint values; the command-line wrapper formats the same
+record for experiment logs.
+
+\begin{lstlisting}[caption={Self-contained PINN for the scalar similarity prototype},label={lst:prototype}]
+import math
+import random
+import torch
+from torch import nn
+
+SEED = 7
+random.seed(SEED)
+torch.manual_seed(SEED)
+torch.set_default_dtype(torch.float64)
+device = torch.device("cpu")  # CPU-only reproducibility run
+
+class Profile(nn.Module):
+    def __init__(self, width=64, depth=4):
+        super().__init__()
+        layers = [nn.Linear(1, width), nn.Tanh()]
+        for _ in range(depth - 1):
+            layers += [nn.Linear(width, width), nn.Tanh()]
+        layers.append(nn.Linear(width, 1))
+        self.net = nn.Sequential(*layers)
+        self.log_lambda = nn.Parameter(torch.tensor(math.log(1.0)))
+
+    def forward(self, x):
+        # The factor (1-x^2) enforces both boundary values exactly.
+        return (1.0 - x*x) * self.net(x)
+
+    def lam(self):
+        # Positivity is imposed without clipping or a hard constraint.
+        return torch.exp(self.log_lambda)
+
+def derivatives(u, x):
+    ux = torch.autograd.grad(
+        u, x, torch.ones_like(u), create_graph=True)[0]
+    uxx = torch.autograd.grad(
+        ux, x, torch.ones_like(ux), create_graph=True)[0]
+    return ux, uxx
+
+def residual(model, x):
+    u = model(x)
+    ux, uxx = derivatives(u, x)
+    lam = model.lam()
+    return uxx + lam*x*ux + u*u - 1.0
+
+def sample(n, device):
+    x = 2.0*torch.rand(n, 1, device=device) - 1.0
+    return x.requires_grad_(True)
+
+def train(steps=4000, n_col=1024):
+    model = Profile().to(device)
+    optimizer = torch.optim.Adam(model.parameters(), lr=2e-3)
+    for step in range(steps):
+        x = sample(n_col, device)
+        r = residual(model, x)
+        loss = (r*r).mean()
+        optimizer.zero_grad(set_to_none=True)
+        loss.backward()
+        optimizer.step()
+        if step % 500 == 0 or step == steps - 1:
+            print(f"step={step:5d} loss={loss.item():.3e} "
+                  f"lambda={model.lam().item():.8f}")
+    return model
+
+def diagnostics(model, n=10001):
+    x = torch.linspace(-1.0, 1.0, n, device=device).reshape(-1, 1)
+    x.requires_grad_(True)
+    with torch.enable_grad():
+        r = residual(model, x)
+    u = model(x).detach()
+    print("device:", device)
+    print("lambda:", model.lam().item())
+    print("max |U|:", u.abs().max().item())
+    print("max dense residual:", r.detach().abs().max().item())
+    print("boundary values:", model(torch.tensor([[-1.0],[1.0]],
+          device=device)).detach().flatten().tolist())
+
+if __name__ == "__main__":
+    model = train()
+    diagnostics(model)
+\end{lstlisting}
+
+\subsection{Line-by-line explanation}
+\begin{enumerate}[leftmargin=*]
+\item \code{torch.set\_default\_dtype(torch.float64)} is intentional. Float32 is often adequate for ordinary PINNs but is a poor default when the claim concerns residuals near roundoff error. The standalone package is CPU-only; CUDA is not required.
+\item The factor $(1-x^2)$ in \code{forward} enforces the two Dirichlet conditions exactly. This reduces the burden on optimization and avoids falsely accepting a low interior residual with incorrect boundary data.
+\item \code{torch.autograd.grad} computes $U'$ and $U''$ while retaining the graph, so derivatives of the residual can flow backward during training.
+\item The positive parameter $\lambda=\exp(\texttt{log\_lambda})$ is optimized jointly with the network weights.
+\item Training samples fresh collocation points at every iteration. This discourages the network from memorizing a fixed set of points.
+\item The final diagnostic recomputes the residual on 10,001 points, not only on the training samples. This is an essential independent check.
+\end{enumerate}
+
+\section{Improving the prototype toward the reported method}
+\subsection{Residual reweighting}
+A simple gradient-aware weight is
+\begin{equation}
+  w_i=\frac{1}{\epsilon+\norm{\nabla_\xi U_\theta(\xi_i)}_2^q},
+\end{equation}
+followed by normalization so that the mean weight is one. This is not a substitute for the exact weighting scheme in the paper, but it illustrates the mechanism. A robust implementation should monitor both the weighted and unweighted residual; otherwise the optimizer may hide a large error by assigning it a small weight.
+
+\begin{lstlisting}[caption={A gradient-aware loss component}]
+def weighted_loss(model, x, eps=1e-8, q=0.5):
+    r = residual(model, x)
+    u = model(x)
+    ux = torch.autograd.grad(
+        u, x, torch.ones_like(u), create_graph=True)[0]
+    weight = (eps + ux.abs().pow(q)).reciprocal()
+    weight = weight / weight.mean().detach()
+    return (weight * r.square()).mean(), r.detach(), weight.detach()
+\end{lstlisting}
+
+\subsection{Gauss--Newton refinement}
+Adam is useful for finding the basin of attraction, but high-precision residual minimization often benefits from a least-squares or Gauss--Newton phase. In practice:
+\begin{enumerate}[leftmargin=*]
+\item pretrain with Adam using randomly refreshed collocation points;
+\item freeze the collocation set and flatten the network parameters;
+\item construct the residual vector, including boundary and normalization equations;
+\item apply a damped Gauss--Newton or Levenberg--Marquardt update;
+\item repeat at higher precision and with more collocation points.
+\end{enumerate}
+The Jacobian of a large PINN residual can be expensive. Batched Jacobian-vector products, blockwise least squares, or a carefully designed reduced basis may be needed for three-dimensional problems.
+
+\subsection{Self-similar profile constraints}
+A real fluid experiment needs more than a generic MLP. The architecture should encode known properties such as parity, incompressibility, boundary conditions, decay, and regularity at the origin. For instance, representing a two-dimensional incompressible velocity by a stream function $\psi$ gives
+\begin{equation}
+  u=(\partial_y\psi,-\partial_x\psi),
+\end{equation}
+which satisfies $\nabla\cdot u=0$ identically.
+
+\section{A divergence-free Euler residual in Python}
+The next listing is an equation-specific building block. It computes the 2-D incompressible Euler residual from a neural stream function. It is not a complete reproduction of the reported 3-D experiment, but it shows how to prevent the network from spending optimization capacity on an avoidable divergence constraint.
+
+\begin{lstlisting}[caption={2-D Euler residual using a stream function}]
+def grad_scalar(y, x):
+    return torch.autograd.grad(
+        y, x, torch.ones_like(y), create_graph=True)[0]
+
+def euler_residual(stream_net, pressure_net, xy, t):
+    # xy has shape (N, 2), t has shape (N, 1).
+    xy = xy.requires_grad_(True)
+    t = t.requires_grad_(True)
+    psi = stream_net(torch.cat([xy, t], dim=1))
+    p = pressure_net(torch.cat([xy, t], dim=1))
+    gpsi = grad_scalar(psi, xy)
+    u = torch.cat([gpsi[:, 1:2], -gpsi[:, 0:1]], dim=1)
+
+    u0_x = grad_scalar(u[:, 0:1], xy)
+    u1_x = grad_scalar(u[:, 1:2], xy)
+    u0_t = grad_scalar(u[:, 0:1], t)
+    u1_t = grad_scalar(u[:, 1:2], t)
+    gradp = grad_scalar(p, xy)
+
+    # Components of (u dot grad) u, computed component by component.
+    convection = torch.cat([
+        u[:, 0:1]*u0_x[:, 0:1] + u[:, 1:2]*u0_x[:, 1:2],
+        u[:, 0:1]*u1_x[:, 0:1] + u[:, 1:2]*u1_x[:, 1:2]
+    ], dim=1)
+    time_derivative = torch.cat([u0_t, u1_t], dim=1)
+    momentum = time_derivative + convection + gradp
+    return momentum, u
+\end{lstlisting}
+
+The listing is intentionally a template rather than a claim of a finished Euler solver. It returns the inviscid momentum residual and the velocity field; viscosity would add $-\nu\Delta u$ component by component. Test the derivatives against analytic vector fields before training. A silent indexing error in a PDE residual can produce visually convincing but mathematically irrelevant output.
+
+\section{What the papers actually report}
+The first paper's best reported maximum residuals are useful benchmarks, but they are not outputs of the small script in this report. The table below transcribes the logarithms shown in its accuracy figure~\cite{wang2025}. Thus a value $-13.714$ means a maximum residual of approximately $10^{-13.714}$ for the authors' normalized equation and dense validation grid.
+
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+system & solution & $\log_{10}(\text{maximum residual})$ \\
+\midrule
+CCF & stable & $-13.714$ \\
+CCF & first unstable & $-13.589$ \\
+CCF & second unstable & $-6.664$ \\
+IPM with boundary & stable & $-11.183$ \\
+IPM with boundary & first unstable & $-10.510$ \\
+IPM with boundary & second unstable & $-8.101$ \\
+IPM with boundary & third unstable & $-7.526$ \\
+Boussinesq & stable & $-8.178$ \\
+Boussinesq & first unstable & $-8.038$ \\
+Boussinesq & second unstable & $-7.772$ \\
+Boussinesq & third unstable & $-7.558$ \\
+Boussinesq & fourth unstable candidate & $-7.020$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The paper emphasizes that residual accuracy is only one validation measure. It also linearizes the governing equations around the candidate and examines unstable modes. The reported $n$th unstable solution has $n$ unstable directions within the imposed symmetry class. The authors use this spectral information as evidence about the solution family, not as a replacement for a rigorous existence proof.
+
+The high-precision pipeline is more specialized than the basic Adam example. It uses mathematical inductive biases in the network, coordinate compactification for infinite domains, solution envelopes for asymptotic behavior, multi-stage correction networks, and a full-matrix Gauss--Newton optimizer. The paper reports that its Gauss--Newton implementation is feasible because the networks are relatively small, with thousands to at most tens of thousands of parameters, and that a representative run reached residuals of order $10^{-8}$ within approximately 50,000 iterations on about three A100 GPU-hours~\cite{wang2025}. The second paper adds gradient-normalized residual treatment for highly unstable, sharp-gradient profiles~\cite{wang2025precision}.
+
+These details define the gap between the educational prototype and a research reproduction: replacing the optimizer alone is insufficient; the equations, domain compactification, output envelopes, normalization, symmetry class, residual scaling, and validation spectrum must all match.
+
+\subsection{Paper-style CPU reconstruction}
+The file \code{paper\_style\_pinn.py} implements the public training structure on the scalar prototype. It has separate batches for the zeroth-, first-, and second-derivative residual losses, fixed batches for extended optimization intervals, residual-adaptive resampling, an amplitude normalization constraint, Adam pretraining, and CPU L-BFGS refinement. L-BFGS is used as a practical CPU approximation to the paper's full-matrix Gauss--Newton phase; it is not the same optimizer and must not be presented as an exact implementation of \code{kfac-jax}.
+
+The public manuscript gives the generic loss equations and optimizer principles but states that the exact CCF, IPM, and Boussinesq residuals and sampling schemes are in supplementary information. Because that supplementary material is not included in the retrieved public source archive, \code{paper\_style\_pinn.py} deliberately imports the report's scalar residual. Its docstring records this boundary of reproducibility.
+
+An actual CPU smoke run was:
+\begin{verbatim}
+python paper_style_pinn.py --adam-steps 20 --adam-batch 32 \\
+    --lbfgs-steps 3 --resample-every 10
+device=cpu lambda=1.01587877373 max_dense_residual=2.615465e-01
+\end{verbatim}
+The run confirms that the public training components compose and execute; it is not a published CCF benchmark.
+
+\section{A reproducible experimental protocol}
+\subsection{Stage 0: environment}
+Use a clean virtual environment and record versions:
+\begin{lstlisting}[language=bash]
+uv venv .venv
+uv pip install --python .venv/bin/python -r requirements.txt
+PYTHONPATH=. .venv/bin/python -m unittest -v test_ai_fluid_pinn.py
+PYTHONPATH=. .venv/bin/python ai_fluid_pinn.py --steps 500 \\
+    --collocation-points 256 --width 32 --depth 3
+python3 -c "import torch; print(torch.__version__, torch.get_default_dtype())"
+\end{lstlisting}
+Record the operating system, GPU model, CUDA version, random seeds, precision, network architecture, collocation distribution, optimizer, learning rates, and stopping criteria. Reproducibility requires this metadata, not merely a final plot.
+
+\subsection{Stage 1: scalar smoke test}
+Run the prototype with 10 independent seeds. Store for each run:
+\begin{itemize}[leftmargin=*]
+\item final training loss;
+\item dense-grid maximum residual;
+\item boundary error;
+\item learned $\lambda$;
+\item wall-clock time and hardware.
+\end{itemize}
+Reject a candidate that appears only for one seed or that fails when the evaluation grid is refined.
+
+\subsection{Stage 2: one-dimensional CCF model}
+Replace \eqref{eq:prototype} with the exact CCF equation and its published self-similar reduction. This step requires transcribing the equation, domain, parity conditions, normalization, and scaling convention from the supplementary mathematics of the paper. Do not infer them from a plot. Use the same residual at both training and validation points, and compare the recovered profile with the paper's figures.
+
+\subsection{Stage 3: IPM and higher-dimensional tests}
+For IPM, implement the nonlocal operator with a validated spectral or convolution routine. Check the operator against manufactured solutions before training. Use periodicity or the exact boundary conditions required by the formulation. For each candidate, compare automatic differentiation with a separate spectral residual.
+
+\subsection{Stage 4: bounded 3-D Euler}
+Only after the lower-dimensional code passes convergence tests should the 3-D experiment be attempted. It requires a geometry-aware architecture, divergence control, boundary residuals, large GPU memory, and careful treatment of sharp gradients. A successful optimization run is still only a numerical candidate.
+
+\section{Validation and falsification}
+\subsection{Resolution study}
+Repeat the calculation with $N$, $2N$, and $4N$ collocation points. A genuine candidate should converge in profile and residual, not merely in the sampled loss.
+
+\subsection{Architecture study}
+Change depth, width, activation, and initialization. If the result changes materially, report the dependence rather than selecting the most attractive run.
+
+\subsection{Independent residual evaluation}
+Use a second implementation of the differential operator. For periodic equations, compare automatic differentiation against spectral differentiation. For nonperiodic equations, compare against high-order finite differences or arbitrary-precision differentiation.
+
+\subsection{Perturbation study}
+To classify instability, perturb the profile or its initial data and integrate the original time-dependent PDE. An unstable candidate should leave the blowup trajectory under generic perturbations. This test is expensive and must be separated from the profile-search calculation.
+
+\subsection{Computer-assisted proof}
+A numerical residual of $10^{-12}$ is not a proof. A proof needs explicit bounds controlling discretization error, truncation error, nonlinear terms, and the inverse or approximate inverse of the linearized operator. Interval arithmetic, validated spectral bounds, and Newton--Kantorovich arguments are typical tools.
+
+\begin{warning}[Never overinterpret machine precision]
+A residual near floating-point roundoff may indicate a successful numerical solve, a cancellation artifact, an underconstrained ansatz, or an implementation bug. It does not by itself establish an exact solution or a physical singularity.
+\end{warning}
+
+\section{Expected outputs and honest claims}
+A successful prototype should produce a table similar to the following, filled with actual runs rather than invented values:
+\begin{center}
+\begin{tabular}{@{}llllll@{}}
+\toprule
+seed & width & points & $\lambda$ & train residual & dense residual \\
+\midrule
+7 & 64 & 1024 & report & report & report \\
+8 & 64 & 1024 & report & report & report \\
+9 & 128 & 2048 & report & report & report \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Verified local prototype run}
+The standalone script was executed locally on the CPU after installing PyTorch 2.8.0 and NumPy 2.0.2 in a Python 3.9 virtual environment. The following is an actual short CPU run, not a number copied from the research papers:
+\begin{verbatim}
+command: python ai_fluid_pinn.py --steps 500 --collocation-points 256 \\
+         --width 32 --depth 3 --report-every 100
+step=0   loss=1.581e+00  lambda=0.99800200
+step=100 loss=1.312e-04  lambda=0.99646741
+step=200 loss=3.792e-05  lambda=0.99430511
+step=300 loss=3.240e-05  lambda=0.99287715
+step=400 loss=1.888e-05  lambda=0.99199967
+step=499 loss=1.219e-05  lambda=0.99159975
+max dense residual: 1.806528e-02
+boundary values: [-0.0, -0.0]
+\end{verbatim}
+This confirms that the code trains and enforces the endpoint conditions, but the dense residual is far above the published $10^{-8}$--$10^{-13}$ research benchmarks. That difference is expected: this run solves the report's toy equation with Adam and a small network, not the equation-specific high-precision pipeline.
+
+The correct conclusion from a successful prototype is: ``The PINN found a numerically consistent approximate profile for the stated prototype equation.'' The incorrect conclusion is: ``The PINN proved a Navier--Stokes singularity.'' For the reported research, the strongest accurate statement is that neural-network machinery found new high-precision candidates in simpler fluid equations, providing possible starting points for rigorous proofs~\cite{quanta2026,wang2025,wang2025precision}.
+
+\section{Limitations of this reproduction}
+\begin{enumerate}[leftmargin=*]
+\item The scalar equation in \eqref{eq:prototype} is a pedagogical surrogate, not one of the paper's target equations.
+\item The code uses Adam and a small MLP; the research system uses equation-specific architectures, training schedules, and high-precision Gauss--Newton refinement.
+\item The code does not implement the CCF, IPM, or bounded 3-D Euler equations in full.
+\item The code does not perform a computer-assisted proof.
+\item Numerical results depend on hardware, PyTorch version, random seed, collocation strategy, and precision.
+\end{enumerate}
+
+\section{Practical checklist}
+\begin{enumerate}[leftmargin=*]
+\item Download and read the exact paper and supplementary material.
+\item Transcribe the target equation and similarity reduction symbolically.
+\item Validate every derivative and operator on manufactured solutions.
+\item Build the scalar smoke test and run multiple seeds.
+\item Add exact symmetries and boundary conditions to the network.
+\item Add adaptive or gradient-normalized residual weighting.
+\item Refine with a least-squares or Gauss--Newton optimizer.
+\item Repeat with independent discretization and higher precision.
+\item Perturb candidates and integrate the original PDE.
+\item Treat the result as a conjecture until a rigorous proof is completed.
+\end{enumerate}
+
+\section{Conclusion}
+The reproducible lesson is methodological rather than sensational. Neural networks can serve as flexible nonlinear ansatz functions for stationary self-similar PDEs. This makes exceptionally delicate candidate singularities searchable even when time-marching simulations miss them. The method is valuable precisely because it turns an unstable infinite-time event into a finite nonlinear solve. It does not remove the need for analysis, independent validation, or proof. The supplied prototype lets a reader reproduce the numerical workflow now, while the route to the published fluid candidates requires careful transcription of the exact equations and substantial research-grade computation.
+
+\begin{thebibliography}{9}
+\bibitem{quanta2026}
+Charlie Wood,
+\newblock ``Using AI, Mathematicians Find Hidden Glitches in Fluid Equations,''
+\newblock \emph{Quanta Magazine}, January 9, 2026.
+\newblock \url{https://www.quantamagazine.org/using-ai-mathematicians-find-hidden-glitches-in-fluid-equations-20260109/}
+
+\bibitem{wang2025}
+Yongji Wang et al.,
+\newblock ``Discovery of Unstable Singularities,''
+\newblock arXiv:2509.14185, 2025.
+\newblock \url{https://arxiv.org/abs/2509.14185}
+
+\bibitem{wang2025precision}
+Yongji Wang, Tristan Leger, Ching-Yao Lai, and Tristan Buckmaster,
+\newblock ``Resolving Sharp Gradients of Unstable Singularities to Machine Precision via Neural Networks,''
+\newblock arXiv:2511.22819, 2025.
+\newblock \url{https://arxiv.org/abs/2511.22819}
+
+\bibitem{clay}
+Clay Mathematics Institute,
+\newblock ``Navier--Stokes Equation,'' Millennium Prize Problems.
+\newblock \url{https://www.claymath.org/millennium-problems/navier-stokes-equation/}
+\end{thebibliography}
+
+\end{document}
